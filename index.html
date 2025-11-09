@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Kelime Tahmini → TDK Anlamı</title>
+<meta name="description" content="Öğrenci bilinmeyen kelimeyi ve tahminini yazar, ardından TDK’ya göre anlamını görür. Puan yok; öz değerlendirme odaklı."/>
+<style>
+  :root{
+    --bg:#0f172a; --card:#111827; --ink:#e5e7eb; --muted:#94a3b8;
+    --accent:#60a5fa; --accent2:#22d3ee; --border:#1f2937; --ok:#10b981; --warn:#f59e0b; --err:#ef4444;
+  }
+  *{box-sizing:border-box} html,body{height:100%}
+  body{margin:0; font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+       color:var(--ink); background:radial-gradient(1200px 600px at 80% -10%, #1e293b 0%, #0b1020 50%, #05070e 100%);
+       padding:20px}
+  .app{max-width:980px;margin:0 auto}
+  .card{background:linear-gradient(180deg,#0b1324 0%, #0a0f1e 100%); border:1px solid var(--border);
+        border-radius:18px; padding:16px; box-shadow:0 10px 40px rgba(0,0,0,.35); margin-bottom:14px}
+  h1{margin:.25rem 0 .5rem; font-size:clamp(22px,3.2vw,34px)}
+  .sub{color:var(--muted); margin:0 0 12px}
+  .row{display:flex; gap:10px; flex-wrap:wrap}
+  .btn{appearance:none;border:none;border-radius:12px;padding:10px 14px;font-weight:700;cursor:pointer;
+       background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#0b1020}
+  .btn.secondary{background:#1f2937; color:var(--ink); border:1px solid var(--border)}
+  .btn.ghost{background:transparent; border:1px dashed var(--border); color:var(--muted)}
+  .grid{display:grid; gap:12px}
+  .word-card{display:grid; gap:10px; grid-template-columns:1fr; border:1px solid var(--border); border-radius:14px; padding:12px; background:#0b1222}
+  label{font-size:13px; color:var(--muted)}
+  input[type=text], textarea{
+    width:100%; background:#0f172a; color:var(--ink); border:1px solid var(--border); border-radius:10px;
+    padding:10px; font-size:15px
+  }
+  textarea{min-height:70px; resize:vertical}
+  .pill{display:inline-flex; align-items:center; gap:8px; background:#0f172a; border:1px solid var(--border);
+        padding:6px 10px; border-radius:999px; color:var(--muted); font-size:12px}
+  .tdk{background:#0f172a; border:1px solid var(--border); border-radius:10px; padding:10px}
+  .tdk h4{margin:0 0 6px; font-size:15px}
+  .tdk ol{margin:0; padding-left:18px}
+  .note{font-size:12px; color:var(--muted)}
+  .right{display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap}
+  .highlight{background:rgba(16,185,129,.15); border-bottom:2px solid var(--ok)}
+  .status{font-size:13px}
+  .status.ok{color:var(--ok)} .status.warn{color:var(--warn)} .status.err{color:var(--err)}
+  .footer{margin-top:8px; text-align:center; color:var(--muted); font-size:12px}
+  @media (min-width:720px){ .word-card{grid-template-columns:1.1fr 1.4fr} }
+</style>
+</head>
+<body>
+<main class="app" role="application" aria-label="Kelime Tahmini Oyunu">
+  <section class="card">
+    <h1>“Kelimeyi Tahmin Et” → <span style="opacity:.9">TDK Anlamını Gör</span></h1>
+    <p class="sub">Bilmediğin kelimeyi yaz, anlamını tahmin et; ardından <b>TDK</b>’ya göre resmi anlamını göster. Puan yok; amaç öz değerlendirme ve kelime hazinesi 🌱</p>
+    <div class="row">
+      <button id="btn-add" class="btn" aria-label="Yeni kelime kartı ekle">+ Kelime Kartı Ekle</button>
+      <button id="btn-batch" class="btn secondary" aria-label="Toplu kelime ekle">Toplu Ekle</button>
+      <button id="btn-print" class="btn secondary" aria-label="Yazdır veya PDF kaydet">Yazdır/PDF</button>
+      <button id="btn-reset" class="btn ghost" aria-label="Tümünü temizle">Sıfırla</button>
+      <span class="pill">Veri kaydı: Tarayıcı (localStorage)</span>
+    </div>
+  </section>
+
+  <section id="list" class="grid"></section>
+
+  <section class="footer">© 2025 • Yücel x ChatGPT • Sürüm 1.0 • Kaynak: TDK Genel Türkçe Sözlük</section>
+</main>
+
+<script>
+/* ==== Basit durum ve yardımcılar ==== */
+const $ = (sel, root=document) => root.querySelector(sel);
+const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));
+const list = $("#list");
+const storeKey = "kelime-tahmin-v1";
+
+function uid(){ return Math.random().toString(36).slice(2,9); }
+function saveState(){
+  const data = $$(".word-card").map(card => ({
+    id: card.dataset.id,
+    word: $(".inp-word", card)?.value.trim() || "",
+    guess: $(".inp-guess", card)?.value.trim() || "",
+    tdk: card.dataset.tdk || ""
+  }));
+  localStorage.setItem(storeKey, JSON.stringify(data));
+}
+function loadState(){
+  const raw = localStorage.getItem(storeKey);
+  if(!raw) return [];
+  try{ return JSON.parse(raw); }catch{ return []; }
+}
+function sanitizeWord(w){ return (w||"").trim().toLowerCase().replace(/\s+/g," "); }
+
+/* ==== Metin vurgulama: tahmin–TDK ortak kelimeleri === */
+function highlightOverlap(guess, official){
+  const stop = new Set("ve de da ile bir birisi için gibi vs vb mi mı mu mü dır dir dur dür ya da veya ile en çok az çok çokça ise".split(/\s+/));
+  const gset = new Set(guess.toLowerCase().normalize("NFC").split(/[^a-zçğıöşüA-ZÇĞİÖŞÜ0-9]+/).filter(x=>x && !stop.has(x)));
+  return official.replace(/([a-zçğıöşüA-ZÇĞİÖŞÜ0-9]{3,})/g, (m)=>{
+    return gset.has(m.toLowerCase()) ? `<span class="highlight">${m}</span>` : m;
+  });
+}
+
+/* ==== TDK API: https://sozluk.gov.tr/gts?ara=KELIME ==== */
+async function fetchTDK(word){
+  const url = `https://sozluk.gov.tr/gts?ara=${encodeURIComponent(word)}`;
+  const res = await fetch(url, {mode:"cors"});
+  if(!res.ok) throw new Error("TDK servisine ulaşılamadı.");
+  const j = await res.json();
+  if(!Array.isArray(j) || j.length===0) throw new Error("Kayıt bulunamadı.");
+  // Birincil maddeyi al
+  const item = j[0];
+  const anlamlar = (item.anlamlarListe || []).map(o=>o.anlam).filter(Boolean);
+  return { madde: item.madde, anlamlar };
+}
+
+/* ==== Kart oluşturma ==== */
+function createCard(data={}){
+  const id = data.id || uid();
+
+  const card = document.createElement("article");
+  card.className = "word-card";
+  card.dataset.id = id;
+  if(data.tdk) card.dataset.tdk = data.tdk;
+
+  card.innerHTML = `
+    <div>
+      <label for="w-${id}">Kelime</label>
+      <input id="w-${id}" class="inp-word" type="text" placeholder="örn. mütevazı" value="${data.word||""}" />
+      <div class="note">İpucu: Ekleri atıp kök hâliyle aramak daha iyi sonuç verir (örn. “koşmak” yerine “koş”).</div>
+    </div>
+
+    <div>
+      <label for="g-${id}">Tahminin</label>
+      <textarea id="g-${id}" class="inp-guess" placeholder="Bu kelime bence...">${data.guess||""}</textarea>
+      <div class="right" style="margin-top:8px">
+        <button class="btn secondary btn-show">TDK Anlamını Göster</button>
+        <button class="btn ghost btn-clear">Temizle</button>
+        <button class="btn ghost btn-del">Sil</button>
+      </div>
+      <div class="tdk" style="margin-top:10px; display:none">
+        <h4>TDK’ya göre:</h4>
+        <div class="status"></div>
+        <ol class="list"></ol>
+      </div>
+    </div>
+  `;
+
+  // Eventler
+  card.addEventListener("input", saveState);
+
+  $(".btn-clear", card).addEventListener("click", ()=>{
+    $(".inp-guess", card).value = "";
+    $(".tdk", card).style.display = "none";
+    saveState();
+  });
+
+  $(".btn-del", card).addEventListener("click", ()=>{
+    card.remove(); saveState();
+  });
+
+  $(".btn-show", card).addEventListener("click", async ()=>{
+    const word = sanitizeWord($(".inp-word", card).value);
+    if(!word){ alert("Önce kelimeyi yaz."); return; }
+    const box = $(".tdk", card);
+    const status = $(".status", box);
+    const list = $(".list", box);
+    box.style.display = "block";
+    status.className = "status warn";
+    status.textContent = "Sorgulanıyor…";
+
+    try{
+      const { madde, anlamlar } = await fetchTDK(word);
+      list.innerHTML = "";
+      if(anlamlar.length===0){
+        status.className = "status err";
+        status.textContent = "Bu kelime için anlam bulunamadı.";
+      }else{
+        status.className = "status ok";
+        status.textContent = `Kayıt bulundu: “${madde}”`;
+        const guess = $(".inp-guess", card).value || "";
+        anlamlar.forEach(a=>{
+          const li = document.createElement("li");
+          li.innerHTML = guess ? highlightOverlap(guess, a) : a;
+          list.appendChild(li);
+        });
+        card.dataset.tdk = anlamlar.join(" | ");
+      }
+      saveState();
+    }catch(err){
+      list.innerHTML = "";
+      status.className = "status err";
+      status.textContent = "TDK servisine ulaşılamadı veya sonuç yok. (Gerekirse anlamı elle yaz.)";
+    }
+  });
+
+  return card;
+}
+
+/* ==== Toplu ekleme (her satıra bir kelime) ==== */
+function openBatch(){
+  const box = document.createElement("section");
+  box.className = "card";
+  box.innerHTML = `
+    <h2 style="margin:0 0 8px">Toplu Kelime Ekle</h2>
+    <p class="sub">Her satıra bir kelime yaz. Ekledikten sonra öğrenciler tahminlerini doldurur.</p>
+    <textarea id="batch-area" style="width:100%;min-height:150px" placeholder="mütevazı\nmüteşebbis\nferaset"></textarea>
+    <div class="right" style="margin-top:8px">
+      <button id="batch-ok" class="btn">Ekle</button>
+      <button id="batch-cancel" class="btn secondary">Kapat</button>
+    </div>
+  `;
+  document.body.prepend(box);
+  $("#batch-cancel", box).onclick = ()=> box.remove();
+  $("#batch-ok", box).onclick = ()=>{
+    const lines = $("#batch-area", box).value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    lines.forEach(w=> list.appendChild(createCard({word:w})));
+    saveState(); box.remove();
+    window.scrollTo({top:document.body.scrollHeight, behavior:"smooth"});
+  };
+}
+
+/* ==== UI başlat ==== */
+$("#btn-add").addEventListener("click", ()=>{
+  list.appendChild(createCard()); saveState();
+});
+$("#btn-batch").addEventListener("click", openBatch);
+$("#btn-print").addEventListener("click", ()=> window.print());
+$("#btn-reset").addEventListener("click", ()=>{
+  if(confirm("Tüm kartlar silinsin mi?")){ list.innerHTML=""; localStorage.removeItem(storeKey); }
+});
+
+// Kayıtlı verileri yükle
+const initial = loadState();
+if(initial.length){
+  initial.forEach(d=> list.appendChild(createCard(d)));
+}else{
+  // boş başlangıç kartı
+  list.appendChild(createCard());
+}
+</script>
+</body>
+</html>
